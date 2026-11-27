@@ -70,11 +70,11 @@ config interface 'wan'
 	option mtu '1400'
 
 config device
-	option name 'br-loja'
+	option name 'br-guest'
 	option type 'bridge'
 
-config interface 'loja'
-	option device 'br-loja'
+config interface 'guest'
+	option device 'br-guest'
 	option proto 'static'
 	option ipaddr '192.168.4.1'
 	option netmask '255.255.255.0'
@@ -113,7 +113,7 @@ config wifi-device 'radio0'
 
 config wifi-iface 'default_radio0'
 	option device 'radio0'
-	option network 'loja'
+	option network 'guest'
 	option mode 'ap'
 	option ssid 'dinaferreira.pt'
 	option encryption 'psk2'
@@ -137,7 +137,7 @@ config wifi-device 'radio1'
 
 config wifi-iface 'default_radio1'
 	option device 'radio1'
-	option network 'loja'
+	option network 'guest'
 	option mode 'ap'
 	option ssid 'dinaferreira.pt'
 	option encryption 'psk2'
@@ -193,8 +193,8 @@ config odhcpd 'odhcpd'
 	option piodir '/tmp/odhcpd-piodir'
 	option hostsdir '/tmp/hosts'
 
-config dhcp 'loja'
-	option interface 'loja'
+config dhcp 'guest'
+	option interface 'guest'
 	option start '100'
 	option limit '100'
 	option leasetime '2h'
@@ -310,8 +310,8 @@ config rule
 	option target 'ACCEPT'
 
 config zone
-	option name 'loja'
-	option network 'loja'
+	option name 'guest'
+	option network 'guest'
 	option input 'REJECT'
 	option output 'ACCEPT'
 	option forward 'REJECT'
@@ -319,19 +319,19 @@ config zone
 	option mtu_fix '0'
 
 config forwarding
-	option src 'loja'
+	option src 'guest'
 	option dest 'wan'
 
 config rule
-	option name 'loja-dhcp'
-	option src 'loja'
+	option name 'guest-dhcp'
+	option src 'guest'
 	option proto 'udp'
 	option dest_port '67'
 	option target 'ACCEPT'
 
 config rule
-	option name 'loja-dns'
-	option src 'loja'
+	option name 'guest-dns'
+	option src 'guest'
 	option proto 'tcp udp'
 	option dest_port '53'
 	option target 'ACCEPT'

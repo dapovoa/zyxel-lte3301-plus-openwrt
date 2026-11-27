@@ -110,7 +110,7 @@ up (telemóvel)      8-13 Mbps                        16,5 Mbps
 ping                28-45 ms                          21-152 ms (jitter)
 APN                 vazio                             umts
 PDP MTU             1400                              1456
-IP público          176.223.x                         87.196.80.3 (público, não CGNAT)
+IP público          176.223.x                         87.196.x (público, não CGNAT)
 ```
 
 Escolha para loja: **DIGI**. O critério não é só débito: áudio para colunas é download e
@@ -128,7 +128,7 @@ outro rádio, não configuração.
 ```
 br-lan    lan1              192.168.3.1/24    administração (SSH + LuCI)
 br-pos    lan2 lan3         192.168.5.1/24    POS, só internet
-br-loja   phy0-ap0 phy1-ap0 192.168.4.1/24    clientes, isolados
+br-guest  phy0-ap0 phy1-ap0 192.168.4.1/24    clientes, isolados
 lan4      wan4 dhcp metric 10                 uplink ethernet opcional (ex. CPE 5G)
 wwan0     wan qmi   metric 20                 LTE
 ```
@@ -139,9 +139,9 @@ wwan0     wan qmi   metric 20                 LTE
 - Isolamento de clientes em duas camadas: `ap_isolate` (dentro da BSS) + `brport/isolated`
   (cruzamento 2,4↔5 GHz). Verificado com um Android: fica em `192.168.4.x`, navega a
   59/13,5 Mbps e **`192.168.3.1` está bloqueado**.
-- Zona `loja`: input REJECT, forward REJECT, masq, forwarding só para `wan`, e regras
+- Zona `guest`: input REJECT, forward REJECT, masq, forwarding só para `wan`, e regras
   explícitas para DHCP (67/udp) e DNS (53) — sem elas não há lease nem resolução.
-- Zona `pos` (lan2/lan3): igual à `loja` — só DHCP, DNS e saída para `wan`; não chega ao router.
+- Zona `pos` (lan2/lan3): igual à `guest` — só DHCP, DNS e saída para `wan`; não chega ao router.
 - Admin só pelo cabo na `lan1`: `dropbear` com `PasswordAuth off` e `Interface lan` (chave ed25519),
   `uhttpd` só em `192.168.3.1:80/443`. Verificado com `netstat`: 22/80/443 só em `192.168.3.1`.
 
@@ -160,6 +160,28 @@ ifdown wan propositado      recuperou em ~70 s (log "inicio: rede em baixo")
 cold boot -> SSH            72 s   (61 s a 2026-11-05)
 cold boot -> LTE com IPv4   104 s, sem intervenção   (97 s a 2026-11-05, com auto=1)
 ```
+
+### 2026-11-27 — resets do modem em ciclo na loja
+
+Sintoma: a rede caía e parecia que o router reiniciava sem recuperar. O `logread` só vive em
+RAM, por isso a prova veio do `/root/wan.log`: 15 `AT+CFUN=1,1` entre as 17:16 e as 19:26,
+um a cada 3-4 min, cada um com ~2 min sem rede. O router não reiniciou.
+
+Causa: um único ping perdido a `1.1.1.1` disparava o watchdog. O primeiro passo, `ifup wan`,
+derruba uma sessão que estava boa; os 25 s fixos não chegavam para o bearer voltar e
+seguia-se sempre o reset do modem. RSRQ a -15 nessa altura (célula carregada).
+
+Correção em `wan-up.sh`:
+
+- 3 destinos (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), 2 pings cada; só actua à 2.ª falha seguida.
+- espera até 60 s depois do `ifup` e até 90 s depois do reset do modem.
+- no máximo um `AT+CFUN=1,1` a cada 15 min; antes disso regista `reset adiado`.
+- `flock` em vez de ficheiro de lock (um `kill -9` deixava o lock e o watchdog parava).
+- cada linha do log leva `up=` e o sinal; `arranque` marca cada boot.
+
+Testado no router: com a LTE de pé sai em 1 s sem tocar em nada; uma falha isolada (ICMP
+bloqueado por nft durante um ciclo) só regista `ping falhou (1/2)` e `recuperou sozinho`;
+`ifdown wan` recuperou em 1m50s com `ifup`, sem reset do modem.
 
 ## Limpeza e afinações
 

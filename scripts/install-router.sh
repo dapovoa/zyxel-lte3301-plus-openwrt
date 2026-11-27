@@ -38,7 +38,7 @@ $SCP "$SRC_DIR/scripts/30-wwan-ifup" "$SRC_DIR/scripts/41-ap-isolate" \
 	"root@$ROUTER:/etc/hotplug.d/net/"
 run 'chmod +x /usr/bin/wan-up.sh /usr/bin/uq /usr/bin/siglog.sh /usr/bin/irq-spread.sh /usr/bin/wifi-log.sh /etc/hotplug.d/net/30-wwan-ifup /etc/hotplug.d/net/41-ap-isolate'
 
-say "2/7 rede: lan1 admin, lan2/lan3 pos, rede loja (Wi-Fi isolada)"
+say "2/7 rede: lan1 admin, lan2/lan3 pos, rede guest (Wi-Fi isolada)"
 run 'uci set network.lan.device="br-lan"; uci set network.lan.proto="static"
 uci set network.lan.ipaddr="192.168.3.1"; uci set network.lan.netmask="255.255.255.0"
 uci delete network.lan.ip6assign 2>/dev/null
@@ -52,10 +52,12 @@ uci -q delete network.pos || true
 uci set network.pos=interface; uci set network.pos.device="br-pos"; uci set network.pos.proto="static"
 uci set network.pos.ipaddr="192.168.5.1"; uci set network.pos.netmask="255.255.255.0"
 uci -q delete network.loja || true
-uci show network | grep -q "name=.br-loja." || { uci add network device; uci set network.@device[-1].name="br-loja"; uci set network.@device[-1].type="bridge"; }
-uci set network.loja=interface; uci set network.loja.device="br-loja"
-uci set network.loja.proto="static"; uci set network.loja.ipaddr="192.168.4.1"
-uci set network.loja.netmask="255.255.255.0"
+for s in $(uci -X show network | grep -E "\.name=.br-loja.$" | cut -d. -f2); do uci delete network.$s; done
+uci -q delete network.guest || true
+uci show network | grep -q "name=.br-guest." || { uci add network device; uci set network.@device[-1].name="br-guest"; uci set network.@device[-1].type="bridge"; }
+uci set network.guest=interface; uci set network.guest.device="br-guest"
+uci set network.guest.proto="static"; uci set network.guest.ipaddr="192.168.4.1"
+uci set network.guest.netmask="255.255.255.0"
 uci -q delete network.wan4 || true
 uci set network.wan4=interface; uci set network.wan4.device="lan4"
 uci set network.wan4.proto="dhcp"; uci set network.wan4.metric="10"
@@ -70,34 +72,34 @@ uci set network.globals.packet_steering="1"
 uci commit network'
 
 say "3/7 dhcp + zonas de firewall + MSS"
-run 'uci set dhcp.loja=dhcp; uci set dhcp.loja.interface="loja"
-uci set dhcp.loja.start="100"; uci set dhcp.loja.limit="100"; uci set dhcp.loja.leasetime="2h"
+run 'uci -q delete dhcp.loja || true
+uci set dhcp.guest=dhcp; uci set dhcp.guest.interface="guest"
+uci set dhcp.guest.start="100"; uci set dhcp.guest.limit="100"; uci set dhcp.guest.leasetime="2h"
 uci set dhcp.pos=dhcp; uci set dhcp.pos.interface="pos"
 uci set dhcp.pos.start="100"; uci set dhcp.pos.limit="50"; uci set dhcp.pos.leasetime="12h"
 for o in dhcpv6 ra ra_slaac ra_flags; do uci -q delete dhcp.lan.$o; done
 uci commit dhcp
-uci -q delete firewall.loja || true
-uci set firewall.loja=zone; uci set firewall.loja.name="loja"
-uci set firewall.loja.network="loja"; uci set firewall.loja.input="REJECT"
-uci set firewall.loja.output="ACCEPT"; uci set firewall.loja.forward="REJECT"
-uci set firewall.loja.masq="1"; uci set firewall.loja.mtu_fix="0"
+for s in $(uci -X show firewall | grep -E "\.(name|src)=.(loja|guest)(-dhcp|-dns)?.$" | cut -d. -f2 | sort -u); do
+  uci delete firewall.$s
+done
+uci set firewall.guest=zone; uci set firewall.guest.name="guest"
+uci set firewall.guest.network="guest"; uci set firewall.guest.input="REJECT"
+uci set firewall.guest.output="ACCEPT"; uci set firewall.guest.forward="REJECT"
+uci set firewall.guest.masq="1"; uci set firewall.guest.mtu_fix="0"
 uci set firewall.@zone[1].mtu_fix="1"
 for n in Allow-ISAKMP Allow-IPSec-ESP Allow-IGMP; do
   i=$(uci show firewall | grep "name=.$n.$" | cut -d. -f2); [ -n "$i" ] && uci delete firewall.$i
 done
 i=$(uci show firewall | grep "path=./etc/firewall.user." | cut -d. -f2); [ -n "$i" ] && uci delete firewall.$i
 rm -f /etc/firewall.user
-uci -q delete firewall.loja_fwd || true
-uci set firewall.loja_fwd=forwarding; uci set firewall.loja_fwd.src="loja"
-uci set firewall.loja_fwd.dest="wan"
-uci -q delete firewall.loja_dhcp || true
-uci set firewall.loja_dhcp=rule; uci set firewall.loja_dhcp.name="loja-dhcp"
-uci set firewall.loja_dhcp.src="loja"; uci set firewall.loja_dhcp.proto="udp"
-uci set firewall.loja_dhcp.dest_port="67"; uci set firewall.loja_dhcp.target="ACCEPT"
-uci -q delete firewall.loja_dns || true
-uci set firewall.loja_dns=rule; uci set firewall.loja_dns.name="loja-dns"
-uci set firewall.loja_dns.src="loja"; uci set firewall.loja_dns.proto="tcp udp"
-uci set firewall.loja_dns.dest_port="53"; uci set firewall.loja_dns.target="ACCEPT"
+uci set firewall.guest_fwd=forwarding; uci set firewall.guest_fwd.src="guest"
+uci set firewall.guest_fwd.dest="wan"
+uci set firewall.guest_dhcp=rule; uci set firewall.guest_dhcp.name="guest-dhcp"
+uci set firewall.guest_dhcp.src="guest"; uci set firewall.guest_dhcp.proto="udp"
+uci set firewall.guest_dhcp.dest_port="67"; uci set firewall.guest_dhcp.target="ACCEPT"
+uci set firewall.guest_dns=rule; uci set firewall.guest_dns.name="guest-dns"
+uci set firewall.guest_dns.src="guest"; uci set firewall.guest_dns.proto="tcp udp"
+uci set firewall.guest_dns.dest_port="53"; uci set firewall.guest_dns.target="ACCEPT"
 for z in pos; do
   uci -q delete firewall.$z || true
   uci set firewall.$z=zone; uci set firewall.$z.name="$z"; uci set firewall.$z.network="$z"
@@ -121,7 +123,7 @@ uci set wireless.radio1.country="PT"; uci set wireless.radio1.channel="36"
 uci set wireless.radio1.htmode="VHT80"; uci set wireless.radio1.disabled="0"
 uci set wireless.radio0.cell_density="1"; uci set wireless.radio1.cell_density="1"
 for i in 0 1; do
-  uci set wireless.default_radio$i.network="loja"
+  uci set wireless.default_radio$i.network="guest"
   uci set wireless.default_radio$i.mode="ap"
   uci set wireless.default_radio$i.ssid="$SSID"
   uci set wireless.default_radio$i.key="$KEY"
@@ -158,7 +160,7 @@ grep -q /etc/hotplug.d/net /etc/sysupgrade.conf || echo "/etc/hotplug.d/net/" >>
 say "7/7 verificar"
 $SSH 'echo "lan:    $(ip -4 addr show br-lan | grep -oE "inet [0-9./]+")"
 echo "pos:    $(ip -4 addr show br-pos | grep -oE "inet [0-9./]+")"
-echo "loja:   $(ip -4 addr show br-loja | grep -oE "inet [0-9./]+")"
+echo "guest:  $(ip -4 addr show br-guest | grep -oE "inet [0-9./]+")"
 echo "wifi:   $(iwinfo 2>/dev/null | grep -oE "ESSID: \"[^\"]*\"" | sort -u | tr "\n" " ")"
 echo "wan:    $(ip -4 addr show wwan0 2>/dev/null | grep -oE "inet [0-9./]+" || echo pendente) apn=$(uci -q get network.wan.apn) mtu=$(uci -q get network.wan.mtu)"
 echo "mss:    $(nft list ruleset | grep -c "maxseg size set rt mtu") regras (esperado 2)"

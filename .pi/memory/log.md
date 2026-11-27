@@ -10,3 +10,8 @@
 2026-11-05 clean: README.md:106 — sysupgrade -n drops the SSH session with rc=246; that is the expected disconnect, not an error; port 22 returns about 80 s later
 2026-11-05 clean: NOTES-pt.md:222 — busybox on this build has no timeout; wrap uq calls in a background process with kill
 2026-11-05 clean: NOTES-pt.md:227 — the AT port echoes line noise, so read the reply from a file
+
+## 2026-11-27 - watchdog modem reset loop
+- diagnosed store outage from /root/wan.log, rewrote scripts/wan-up.sh, deployed and tested on the router
+- masked public IP in NOTES-pt.md, untracked .pi/pi-block-state.json
+- renamed loja -> guest in installer/export/docs to match the router; installer now removes old loja/guest sections first

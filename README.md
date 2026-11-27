@@ -55,7 +55,7 @@ like the stock firmware (`dedicateEthWan`). This repo splits them:
 |-----------------|---------|---------|------|
 | `br-lan` | `lan1` | `192.168.3.1/24` | Administration (LuCI + SSH only here) |
 | `br-pos` | `lan2` `lan3` | `192.168.5.1/24` | POS (internet only, no router access) |
-| `br-loja` | `phy0-ap0` `phy1-ap0` | `192.168.4.1/24` | Wi-Fi customers (isolated) |
+| `br-guest` | `phy0-ap0` `phy1-ap0` | `192.168.4.1/24` | Wi-Fi customers (isolated) |
 | `lan4` | `wan4`, DHCP, metric 10 | — | Optional wired uplink |
 | `wwan0` | `wan`, QMI, metric 20 | — | LTE |
 
@@ -63,7 +63,7 @@ Firewall zones:
 
 - `lan`: input ACCEPT
 - `wan`: input REJECT, masq
-- `pos` and `loja`: input REJECT, forward REJECT, masq, forwarding only to `wan`, plus
+- `pos` and `guest`: input REJECT, forward REJECT, masq, forwarding only to `wan`, plus
   explicit rules for DHCP 67/udp and DNS 53/tcp+udp. Without those there is no lease and
   no resolver.
 
@@ -215,7 +215,7 @@ and a cold boot):
 | `network.wan.mtu` | `1400` | Equals the PDP MTU; `wwan0` comes up at 1400 |
 | `network.wan.auto` | `1` | netifd brings LTE up at boot; the watchdog is the backup |
 | `wan` zone `mtu_fix` | `1` | MSS = route MTU - 40 = 1360, both directions |
-| `loja` zone `mtu_fix` | `0` | Not needed: clamping happens on the `wan` zone |
+| `guest` zone `mtu_fix` | `0` | Not needed: clamping happens on the `wan` zone |
 
 Effect, same place, same SIM (router-local, Cloudflare):
 
@@ -230,22 +230,40 @@ If a different modem firmware hangs with `mtu` set, fall back to `mtu_fix 1` alo
 ## Watchdog
 
 `scripts/wan-up.sh` runs every minute from cron, and once from a net hotplug when `wwan0`
-appears. It is locked with `/tmp/wan-up.lock` and logs state transitions to `/root/wan.log`.
-It does nothing during the first 150 s of uptime: netifd is still bringing QMI up then, and
-a `killall uqmi` in the middle of that is pitfall 2 below.
+appears. It holds an `flock` on `/tmp/wan-up.lock`, so a killed run never leaves a stale
+lock. It does nothing during the first 150 s of uptime: netifd is still bringing QMI up then,
+and a `killall uqmi` in the middle of that is pitfall 2 below.
 
 ```
-ping -I wwan0 1.1.1.1 ok?               -> exit
-killall uqmi; uqmi --sync; ifup wan     -> check again after 25 s
-not registered?                          -> leave it alone (SIM/coverage), retry next minute
-registered but no data?                  -> AT+CFUN=1,1 on /dev/ttyUSB2, wait 60 s, sync, ifup
+2 pings to 1.1.1.1, 8.8.8.8 or 9.9.9.9 via wwan0 ok?   -> exit
+first failed cycle                                     -> log only, no action
+second failed cycle in a row                           -> killall uqmi; sync; ifup wan
+back within 60 s?                                      -> done
+not registered?                                        -> leave it alone (SIM/coverage)
+registered, no data, last reset over 15 min ago?       -> AT+CFUN=1,1, wait 60 s, sync,
+                                                          ifup, wait up to 90 s
+registered, no data, reset under 15 min ago            -> log "reset adiado", no action
 ```
+
+Every line in `/root/wan.log` carries the uptime and the LTE signal (RSRP, RSRQ, SNR). The
+first run after a boot writes `arranque`, so a router reboot and an LTE drop can be told
+apart. The log is cut to 400 lines past 64 KB.
 
 `/etc/rc.local` raises the modem power GPIO (`power_modem`) once. OpenWrt leaves it at 0 at
 boot, and without it the modem never enumerates.
 
-Measured: a deliberate `ifdown wan` recovered in about 70 s. A cold boot reaches SSH in 61 s
-and LTE with an IPv4 address in **97 s**, unattended.
+Measured (2026-11-27): a deliberate `ifdown wan` recovered in 1m50s (1 min of debounce,
+14 s of `ifup`), with no modem reset. A cold boot reaches SSH in 61 s and LTE with an IPv4
+address in **97 s**, unattended.
+
+### Why the debounce (2026-11-27)
+
+The first version acted on a single lost ping, and its first step was `ifup wan`, which
+tears down a working session. It then waited a fixed 25 s, and when the bearer took longer
+it went straight to `AT+CFUN=1,1`. In the store, at peak hours, that meant 15 modem resets
+between 17:16 and 19:26, one every 3-4 minutes, and about 2 minutes of downtime each. It
+looked like the router rebooting and never recovering. The current version only acts after
+about a minute of real outage and resets the modem at most once every 15 minutes.
 
 ## Measurements
 
